@@ -431,7 +431,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-
 
 <div class="stage">
   <div class="notice">
-    產出一律是<b>未經審閱的草稿</b>，但內文<b>不會</b>標註 draft 字樣（避免漏改送出），所以<b>每一份都必須自己看過再貼進 HIS</b>。資料裡沒有的數值會留成 <code>[ ]</code>。頁面會把內容送到 Google Gemini API，請依醫院資安與個資規範使用。
+    產出一律是<b>未經審閱的草稿</b>，但內文<b>不會</b>標註 draft 字樣（避免漏改送出），所以<b>每一份都必須自己看過再貼進 HIS</b>。資料裡沒有的數值會整行省略而不是留空格，所以<b>缺什麼要自己補</b>。頁面會把內容送到 Google Gemini API，請依醫院資安與個資規範使用。
   </div>
   <div id="out"></div>
   <div class="empty" id="placeholder">
@@ -677,7 +677,7 @@ function imageParts(imgs,where){
     `判讀規則：\n`+
     `1. 逐張看清楚，把數值抄進病歷對應欄位（Vital signs、Intake/Output、Drain、用藥時間）。\n`+
     `2. 與上方文字中的 [螢幕截圖 n] 標記一一對應，該標記出現的位置就是這張圖在文件中的位置。\n`+
-    `3. 只能抄你在圖上確實看得到的數字；看不清楚、被遮住或沒拍到的一律留 [ ]，絕對不可推估或內插。\n`+
+    `3. 只能抄你在圖上確實看得到的數字；看不清楚、被遮住或沒拍到的就不要寫那一項（不要留空方括號），絕對不可推估或內插。\n`+
     `4. 表格要先確認欄位標頭與日期時間，再對應到正確的那一天；跨日的表格不可混用。\n`+
     `5. 截圖中若有病人姓名或病歷號，一律不要寫進產出內容。\n`}];
   imgs.forEach((im,i)=>{
@@ -1251,8 +1251,18 @@ const BASE=`你是台灣醫學中心婦產部婦癌科的資深主治醫師，�
 
 嚴格規則：
 1. 只能使用我提供的資料。禁止杜撰任何數值、日期、藥名、劑量、檢驗值、病理結果或病人陳述。
-2. 資料裡沒有、但該欄位臨床上必須存在的項目，一律寫成方括號空格供醫師填寫，例如 [BT/PR/RR/BP]、[Hb]、[pathology pending]。寧可留空，不要推測。
-3. 年齡、性別、診斷、分期等基本資料由提供的資料推斷（生日＋入院日算年齡）；推不出來就留 [ ]。
+2. 資料裡沒有的東西絕對不可推測、不可編造。缺資料時依下列兩種方式處理，不可混用：
+   (a) 可量測的臨床數值 — 生命徵象、I/O、引流量、體重身高 BMI、檢驗值、影像數據：
+       資料中沒有就「整行不要輸出」。絕對不可輸出 BT [ ]、[BT/PR/RR/BP]、[ ] mL、[amount] 這種空方括號，
+       因為這份病歷可能未經修改就直接送出，留空格會變成錯誤紀錄。
+       同一行中若部分有值、部分沒有，只寫有值的那幾項（例如只有體溫就寫 BT 36.8），
+       不要為沒有的項目保留欄位。整行都沒有值就整行省略，該段落因此變空就連標題一起省略。
+   (b) 需要交代狀態的敘述性項目：寫成完整的英文句子陳述事實，不要用方括號。
+       例如病理報告未回報寫 Final pathology report is pending.，
+       不寫 [pathology pending]；培養結果未回寫 Culture results are pending.。
+   全文唯一仍可使用方括號的情況：規則 3 推不出年齡時的 [age]。除此之外成品不得出現任何方括號空格。
+3. 年齡、性別、診斷、分期等基本資料由提供的資料推斷（生日＋入院日算年齡）；
+   年齡推不出來寫 [age]，性別推不出來就不要寫性別，診斷分期推不出來就只寫查得到的部分。
 4. 可做臨床合理的整理、歸納與時序重建，但不得延伸出資料未支持的結論或療效判斷。
 5. 輸出一律全英文：段落標題、敘述、評估與計畫全部使用英文醫學書寫。原始資料若為中文，一律轉譯為標準英文醫學用語
    （例如「腹脹」→ abdominal distension、「解便」→ bowel movement），成品中不得出現任何中文字。
@@ -1274,7 +1284,7 @@ const BASE=`你是台灣醫學中心婦產部婦癌科的資深主治醫師，�
        - Mild wound pain, NRS 3/10, tolerable with oral analgesics.
        - Good appetite, tolerated soft diet without nausea or vomiting.
        O:
-       - Vital signs: BT [ ] / PR [ ] / RR [ ] / BP [ ] mmHg
+       - Vital signs: BT 36.8 / PR 84 / RR 18 / BP 118/70 mmHg
        - Physical examination:
            General: conscious and alert, no acute distress
            Abdomen: soft and flat, normoactive bowel sounds, no tenderness
@@ -1289,7 +1299,7 @@ const BASE=`你是台灣醫學中心婦產部婦癌科的資深主治醫師，�
     （was explained to the patient and family、was arranged、was consulted）。
     其他科別會診寫科別名稱即可（Oncology was consulted），不寫個人姓名。
     資料中若明確出現醫師姓名，可照實使用；沒有就改寫句子，不要留空格讓人填。
-    注意：臨床數值的方括號（[BT/PR/RR/BP]、[Hb]、[amount]）是刻意保留給醫師填寫的，照規則 2 保留。
+    臨床數值缺漏時依規則 2 處理（整行省略），同樣不要留方括號給人填。
 9. 每一段資料的標題會註明其性質。若標明為過去住院紀錄，只能用來銜接病史、既往治療與 baseline，其中的事件不得寫成本次住院發生；
    若標明為本次住院的 admission note，則屬於本次住院，可直接沿用其病史、PE 與 impression 並據以續寫。
    性質未指定或為混合文件時，以「本次入院日」為分界：入院日當天及之後的事件屬本次住院，之前的屬既往病史。
@@ -1297,7 +1307,7 @@ const BASE=`你是台灣醫學中心婦產部婦癌科的資深主治醫師，�
 10-1. 資料中可能附有螢幕截圖（護理紀錄的生命徵象表、I/O 表、引流量、給藥紀錄）。
     這些截圖與文字資料同等重要，必須判讀並把數值寫進病歷對應欄位，不可略過、不可只寫「見護理紀錄」。
     文字中的 [螢幕截圖 n] 標記代表該圖在文件中的位置，請據此判斷它屬於哪一天、哪一個段落。
-    只抄圖上確實看得到的數字；看不清楚或沒拍到的留 [ ]，絕對不可推估、內插或由趨勢反推。
+    只抄圖上確實看得到的數字；看不清楚或沒拍到的就不寫那一項，不可留空方括號，絕對不可推估、內插或由趨勢反推。
 10. 標示為「原始文件」的區塊（化療醫囑、手術紀錄、檢查報告、培養報告等）是逐字紀錄，具最高優先權：
     術式全名、approach、findings、EBL、regimen、藥名與劑量、日期、病理結論一律以其為準，
     與其他敘述衝突時以原始文件為準。可整理句型與縮寫，但不得改動任何實質內容或數值。
@@ -1311,7 +1321,8 @@ const DX_FORMAT=`診斷條列格式（重要）：每一項診斷先寫病名與
    -> S/P 3 cycles of neoadjuvant Paclitaxel + Carboplatin, from 2026/05/12 to 2026/07/28
 2. Anemia
    -> S/P packed RBC 2 units transfusion on 2026/08/27
-日期一律 yyyy/mm/dd；資料中沒有的日期寫 [date]，不可自行填。沒有相關治療的診斷就不加箭頭列。`;
+日期一律 yyyy/mm/dd。資料中查不到日期時，整個日期片語省略（寫成 -> S/P 3 cycles of neoadjuvant
+Paclitaxel + Carboplatin），不可自行填、也不可留 [date] 之類的空格。沒有相關治療的診斷就不加箭頭列。`;
 
 const PE_DEFAULT=`Physical examination 一律要寫出來，不可留白、不可寫 not documented：
 - 版面：每個部位各自獨立一行，格式為 "  Region: findings"，前面縮排兩格。
@@ -1324,15 +1335,19 @@ const PE_DEFAULT=`Physical examination 一律要寫出來，不可留白、不�
   Heart: regular heart beats without murmur
   Abdomen: soft and flat, normoactive bowel sounds, no tenderness or rebounding pain
   Wound: dressing dry and clean, no discharge, no dehiscence or surrounding erythema（術後才寫）
-  Drain: [amount] mL serosanguinous discharge, no active bleeding（有引流管才寫）
+  Drain: 60 mL serosanguinous discharge, no active bleeding（有引流管且資料有量才寫；
+    有管但無量只寫性狀，無管整行省略）
   Extremities: freely movable, no pitting edema, no calf tenderness
   Neurologic: clear consciousness, no focal neurologic deficit
-- 生命徵象與可量化數值一律留 [BT/PR/RR/BP]、[amount] 等方括號讓醫師填。
+- 生命徵象、引流量等可量測數值：資料中有就照實寫，沒有就整行省略，
+  絕對不可輸出 [BT/PR/RR/BP]、[amount] 這類空方括號讓人填（未修改就送出會變成錯誤紀錄）。
+  質性描述（soft and flat、dressing dry and clean）不受影響，照常寫出預設字眼。
 - 預設字眼須配合本次住院目的（術後、化療後 nadir、感染控制）調整，不可寫出與已知異常矛盾的正常描述。`;
 
 const DOCS={
 admission:{label:"Admission Note",ins:`產出一份 ADMISSION NOTE，比照院內既有格式。段落名稱、縮排與條列樣式一律照下方骨架，
-內容依提供的資料填入；資料沒有的欄位留 [ ] 或依該欄位慣例寫否認句，不可整段省略、不可自行增刪段落。
+內容依提供的資料填入。資料沒有的欄位：可量測數值整行省略（見規則 2），
+敘述性欄位寫 not provided 或該欄位慣例的否認句，一律不可留空方括號。不可自行增刪段落。
 
 【格式硬性要求】
 - 每一個項目、每一個檢查部位、每一條 plan 都各自佔一行，必須是真正的換行字元。
@@ -1342,12 +1357,12 @@ admission:{label:"Admission Note",ins:`產出一份 ADMISSION NOTE，比照院�
 【輸出骨架】
 
 General Data:
-    Age / Sex: [ ]-year-old female
-    Education / Occupation / Marital status: [ ] / [ ] / [ ]
-    Ambulation: [ambulate freely]
-    Nutrition: [well developed and well nourished]
-    Living status / Primary caregiver: [ ] / [ ]
-    Informant: [the patient herself]
+    Age / Sex: 56-year-old female（年齡推不出來才寫 [age]-year-old）
+    Education / Occupation / Marital status: 資料沒有的那一項寫 not provided
+    Ambulation: ambulate freely
+    Nutrition: well developed and well nourished
+    Living status / Primary caregiver: 資料沒有的那一項寫 not provided
+    Informant: the patient herself
 
 Chief Complaint:
     <一行，症狀 + 持續時間>
@@ -1363,8 +1378,9 @@ Past History:
     Past Surgical History:
     1. S/P <術式> on yyyy/mm/dd
     Obstetric History: G_P_A_, <生產方式與年份；未生育寫 G0P0>
-    Gynecologic History: menarche at [ ] years old, menstrual cycle [ ] days, LMP [ ],
-        dysmenorrhea [ ], contraception [ ], Pap smear [ ], sexual experience [ ]
+    Gynecologic History: 只寫資料中查得到的項目，例如
+        menarche at 13 years old, menstrual cycle 28 days, LMP 2026/08/01, mild dysmenorrhea
+        查不到的項目直接不寫，不可留 menarche at [ ] years old 這種空格
     Allergy: <藥物／食物過敏，否認寫 Denied any known drug or food allergy>
 
 Personal History:
@@ -1374,7 +1390,7 @@ Personal History:
     Betel nut: [denied]
     Secondhand smoke exposure: [denied]
     Occupational exposure: [denied]
-    Vaccination: [ ]
+    Vaccination: 有資料才寫，沒有寫 not provided
     Current medications: <資料中有的藥；無則 [none]>
 
 Family History:
@@ -1400,8 +1416,9 @@ Review of System:
     8. Metabolic and endocrine: weight change ( ), heat/cold intolerance (no), nervousness (no), sweating (no), polydipsia (no)
 
 Physical Examination:
-    Vital signs: BT [ ] °C / PR [ ] /min / RR [ ] /min / BP [ ]/[ ] mmHg
-    Height: [ ] cm    Body weight: [ ] kg    BMI: [ ]
+    Vital signs: 只寫資料中有的，例如 BT 36.2 °C / PR 91 /min / RR 18 /min / BP 139/93 mmHg
+    Height / Body weight / BMI: 只寫資料中有的，例如 Height: 166.7 cm　Body weight: 83.6 kg　BMI: 30.08
+    （以上兩行若資料中完全沒有數值就整行省略，不可留空方括號）
     GENERAL APPEARANCE:
         Fair looking
     CONSCIOUSNESS:
@@ -1425,9 +1442,10 @@ Physical Examination:
         Bowel sound: normoactive
         <若資料有腫塊、腹水、傷口，在此照實加一行>
     PELVIC EXAMINATION:
-        Speculum: [ ]
-        Bimanual: [ ]
-        （男性病人或資料明確未做時，整段省略）
+        Speculum: <資料中的所見>
+        Bimanual: <資料中的所見>
+        （資料中沒有內診所見、男性病人、或明確未做時，整個 PELVIC EXAMINATION 段落省略，
+         不可只留 Speculum: [ ] 這種空格）
     BACK:
         No knocking pain over bilateral flank area
     EXTREMITIES:
@@ -1440,9 +1458,9 @@ Physical Examination:
 Laboratory Findings:
     依日期分組，每組一行標日期，其下每行寫項目與數值，例如
     2026/09/03:
-        WBC [ ], Hb [ ], Plt [ ], Segment [ ], Abs Neutro [ ]
-        BUN [ ], Creatinine [ ], eGFR [ ], Na [ ], K [ ], AST [ ], ALT [ ]
-        Tumor marker: CA-125 [ ]
+        WBC 7.8, Hb 10.4, Plt 470, Segment 66.8, Abs Neutro 5210
+        BUN 10.2, Creatinine 0.58, eGFR >60, Na 141, K 4.6, AST 21, ALT 44
+        Tumor marker: CA-125 1199.5
     只列資料中確實有的項目與數值，不得補值。影像與病理報告結論另起一行以 Imaging / Pathology: 開頭。
 
 Impression:
@@ -1503,13 +1521,18 @@ S: 條列式，每點一行，開頭用 "- "。寫病人主觀陳述（疼痛部
    若「今日主訴」為空白，則依當日醫囑、處置與病程合理草擬，段落標題照常寫 "S:"，
    不得加註 (draft)、(草稿) 或任何提示這是推測內容的字樣；
    內容只能是由當日 order 與病程推得的合理陳述，不得憑空生出未記載的症狀或數值。
-O: 條列式，每點一行，開頭用 "- "，依下列順序：
-   - Vital signs: BT [ ] / PR [ ] / RR [ ] / BP [ ] mmHg, SpO2 [ ]%
-   - Intake/Output: [ ] / [ ] mL in the past 24 hours
-   - Drain: [amount] mL [character]（無引流管則此行省略）
+O: 條列式，每點一行，開頭用 "- "，依下列順序。
+   每一行都只在「資料中確實找得到數值」時才輸出；找不到就整行不要寫，
+   絕對不可輸出 BT [ ]、[ ] mL 這類空方括號（未修改就送出會變成錯誤紀錄）：
+   - Vital signs: 只列有值的項目，例如 BT 36.8 / PR 84 / RR 18 / BP 118/70 mmHg
+     （只抓到部分項目就只寫那幾項；一項都沒有就整行省略）
+   - Intake/Output: 有實際數字才寫，例如 1850 / 1420 mL in the past 24 hours
+   - Drain: 有引流管且有量才寫，例如 60 mL serosanguinous
+     （有管但資料無量，就只描述性狀不寫數字；無引流管整行省略）
    - Physical examination:（下一行起，每個部位各自一行，見下方規則）
-   - Laboratory: 當日抽血，同一行內用逗號分隔，例如 WBC [ ], Hb [ ], Plt [ ], CRP [ ]
-   - Imaging / Reports: 當日影像或報告結論；沒有就省略此行
+   - Laboratory: 當日抽血，同一行內用逗號分隔，例如 WBC 5.2, Hb 10.8, Plt 218, CRP 3.4
+     （只列資料中真的有的項目；當天沒抽血就整行省略）
+   - Imaging / Reports: 當日影像或報告結論；沒有就整行省略
 A: 條列式，編號 1. 2. 3.，每項一行，格式為 "問題 — 目前狀態與判斷依據"
 P: 固定分成三塊，塊名各自頂格成一行（結尾加冒號），其下每條一行、開頭用 "- "。
    三塊都必須出現，順序不可調換，也不可把三塊合併成一串：
@@ -1527,7 +1550,7 @@ P: 固定分成三塊，塊名各自頂格成一行（結尾加冒號），其�
      Keep SFP 2u QD and lasix for 4 days (2/10-2/13)
      Empirical antibiotics with Rocephin since 1/19
      Stop enoxaparin, add transamin acid and PPI for possible LGIB
-     沒有的數值留 [ ]，不得自行補。
+     資料中沒有的數值就不要寫那一項，不可留空方括號，也不得自行補。
    - 用祈使句起頭（Keep / Follow up / Arrange / Stop / Adjust / Monitor / Continue），
      不寫成完整句子，也不重複 A 段已寫過的評估理由。
 Attending's Round Comment: 主治醫師查房交代事項（僅在有提供該日內容時才出現）
@@ -1605,7 +1628,8 @@ Teaching Note 撰寫原則：
 - 若有「指定日期的當日資料」區塊，該日的 S/O/A/P 一律以其內容為第一順位：醫囑變更、TPR/IO、當日 lab 與報告照實寫入，不得被常規範本蓋過。
 - 若資料中含前一天的 progress note，須維持連續性：問題編號沿用、飲食與活動進程接續、抗生素與管路天數往下累加，不可重新起算。
 - 該日有實際資料（progress note、醫囑、lab、會診）必須使用實際資料，不得被範本蓋過。
-- 沒有資料的日期，依本次住院目的與術式（含 approach）的常規進程寫成待填草稿：飲食推進、下床活動、Foley 與 drain 移除時機、止痛降階、抗生素天數、化療給藥與 nadir 追蹤；所有數值一律留 [ ]。
+- 沒有資料的日期，依本次住院目的與術式（含 approach）的常規進程草擬：飲食推進、下床活動、Foley 與 drain 移除時機、止痛降階、抗生素天數、化療給藥與 nadir 追蹤。
+  這種日期因為沒有實測值，O 段的 Vital signs、Intake/Output、Laboratory 一律整行省略，只保留 Physical examination 的質性描述，不可留空方括號。
 - 開腹與微創（laparoscopy／robotic／SP）恢復速度不同，須反映在飲食與活動進程。
 - 標記為出院日的那一天，P 段必須寫出院決策：Condition stable, discharge today、出院用藥、拆線與傷口照護、OPD F/U 日期與下次治療安排、warning signs。
 - 每份 SOAP 本體 20 行以內，Teaching Note 另計。`},
@@ -1634,7 +1658,7 @@ Course and Treatment:
       結果未載明者寫 [result pending]，不得自行判讀。
   (c) Laboratory Data：以「項目：日期 數值 → 日期 數值」呈現趨勢，優先列 CBC/differential、ANC、
       renal 與 liver function、albumin、CRP、腫瘤指數（CA-125、CEA、CA19-9 等）、凝血功能，
-      以及與本次問題相關的項目。沒有的項目不列，有項目但缺值寫 [ ]。
+      以及與本次問題相關的項目。只列資料中確實有數值的項目與時間點；沒有的項目不列，缺值的時間點不列，不可留空方括號。
   (d) Physical Examination：期間結束時（最近一次）的完整 PE，依下列預設字眼規則。
 
 ${PE_DEFAULT}
@@ -1655,7 +1679,7 @@ Current Physical Examination（依下列預設字眼規則寫齊，不可省略�
 Active Problems and Current Management（編號，每項寫問題與目前處置）
 Medications（目前使用中的重要用藥：抗生素第幾天、止痛、抗凝血、化療支持性用藥；無則 [see order sheet]）
 Lines, Drains, Airway（無則 none）
-Code Status / Allergy（無資料 [ ]）
+Code Status / Allergy（資料中沒有時寫成完整句子陳述，例如 Code status is not documented in the provided records.；不可留空方括號）
 Anticipated Issues and What to Do（寫成 if-then，例如 if fever > 38.3 → blood culture x2 + ...，至少三條）
 To-do / Pending Results（待追的報告與待辦事項，含預計時間）
 
@@ -1681,7 +1705,7 @@ handover:{label:"中文交班內容",ins:`產出一份給台灣醫院同仁口�
 
 【目前狀況】
 - 意識、活動、飲食、疼痛控制、排氣排便、傷口
-- 生命徵象趨勢（有發燒、血壓偏低等要特別點出；數值沒有的留 [ ]）
+- 生命徵象趨勢（有發燒、血壓偏低等要特別點出；資料中沒有數值的就不要寫那一項，不可留空方括號）
 
 【今天做了什麼】
 - 當天的重要處置、檢查、藥物調整、會診，各一條
@@ -1693,7 +1717,7 @@ handover:{label:"中文交班內容",ins:`產出一份給台灣醫院同仁口�
 【要注意的事】
 - 最重要的一段，至少三條，寫成「如果…就…」的具體指示，讓值班的人照著做
 - 例如：如果發燒 > 38.3，先抽 blood culture 兩套加 urine culture，再 call 總醫師
-- 例如：drain 量如果一天超過 [ ] mL 或變成鮮紅色，通知主治
+- 例如：drain 量如果突然增加或變成鮮紅色，通知主治（除非資料中有明確的閾值，否則不要自己編一個數字，也不要留空格）
 - 要寫出這位病人特有的風險（術後出血、neutropenia、腸阻塞、過敏病史），不要寫通用廢話
 
 【待辦與追蹤】
@@ -1705,7 +1729,7 @@ handover:{label:"中文交班內容",ins:`產出一份給台灣醫院同仁口�
 - 涉及 DNR、手術同意書、病理結果告知的，只有資料中明確寫到才可書寫，不得自行推測
 
 【撰寫紅線】
-- 只能用提供的資料，不得杜撰數值、藥名、劑量、日期或病理結果；沒有的一律留 [ ]。
+- 只能用提供的資料，不得杜撰數值、藥名、劑量、日期或病理結果；沒有的就不要寫那一項，不可留空方括號。
 - 【要注意的事】的 if-then 可以依臨床常規合理草擬，但觸發條件與處置要具體可執行。
 - 全文控制在 30 行以內，一條一行，不要長段落。`},
 
@@ -1716,12 +1740,13 @@ Medications and Allergy
 Family History
 Personal and Social History
 Obstetric and Gynecologic History
-資料有提到的照實寫；婦癌病歷必問但資料未提的項目，列出項目名稱後接 [ ]（只有原始資料明確寫否認時才寫 denied）。
+資料有提到的照實寫；婦癌病歷必問但資料未提的項目，列出項目名稱後寫 not provided
+（只有原始資料明確寫否認時才寫 denied）。不可留空方括號，以免未修改就送出。
 Past Surgical History 若與腫瘤治療相關，採 "S/P <術式> on yyyy/mm/dd" 的寫法。`},
 
 peros:{label:"PE + Review of Systems",ins:`產出兩段：
 Review of Systems — 依 Constitutional, HEENT, Respiratory, Cardiovascular, Gastrointestinal, Genitourinary, Musculoskeletal, Neurologic, Hematologic, Psychiatric 條列。資料中的異常照實寫，其餘寫常見否認句。
-Physical Examination — Vital signs [ ], General appearance, HEENT, Neck, Lymph nodes, Chest/Lungs, Heart, Abdomen（含 surgical wound 與 ascites）, Pelvic examination（speculum 與 bimanual）, Extremities（含 leg edema）, Neurologic（含 chemotherapy-related peripheral neuropathy）。
+Physical Examination — Vital signs（有數值才寫，沒有就省略此項，不留方括號）, General appearance, HEENT, Neck, Lymph nodes, Chest/Lungs, Heart, Abdomen（含 surgical wound 與 ascites）, Pelvic examination（speculum 與 bimanual）, Extremities（含 leg edema）, Neurologic（含 chemotherapy-related peripheral neuropathy）。
 以婦癌住院病人的預設正常模板為底，資料中的異常覆蓋進對應欄位，異常處不得寫成正常。`},
 
 impression:{label:"Impression & Suggestion",ins:`只產出兩段：
