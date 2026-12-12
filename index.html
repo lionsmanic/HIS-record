@@ -260,7 +260,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-
 
   <fieldset>
     <legend>附加檔案</legend>
-    <div class="hint">Excel／CSV、Word、PDF、圖片、文字檔都可以。適合直接丟檢驗值表、報告或掃描的病歷頁。</div>
+    <div class="hint">Excel／CSV、Word、PDF、圖片、文字檔都可以。適合直接丟檢驗值表、報告，或護理紀錄的螢幕截圖。</div>
     <div class="drop" id="drop">
       <b>點此選擇，或把檔案拖進來</b>
       .xlsx .xls .csv · .docx · .pdf · .txt .md · .png .jpg
@@ -272,7 +272,8 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-
 
   <fieldset>
     <legend>Google 雲端硬碟 / Gmail</legend>
-    <div class="hint">從雲端硬碟資料夾挑病人檔案 → 批次生成 → 打包寄回信箱。首次使用需填 OAuth Client ID。</div>
+    <div class="hint">從雲端硬碟資料夾挑病人檔案 → 批次生成 → 一次複製或寄回信箱。首次使用需填 OAuth Client ID。<br>
+      Google 文件裡貼的截圖（護理紀錄、生命徵象表、引流量）會一併抓下來判讀。</div>
     <label class="f"><span>OAuth Client ID（只需設定一次，存本機）</span>
       <input type="text" id="g_client" placeholder="xxxxxxxx.apps.googleusercontent.com"></label>
     <div class="gen">
@@ -302,7 +303,8 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-
 
   <fieldset>
     <legend>批次產出（多位病人）</legend>
-    <div class="hint">一位病人一個檔案（記事本 .txt 最佳，也吃 .docx / .pdf）。檔案裡可以是 admission note、progress note、醫囑、門診紀錄全部混在一起。</div>
+    <div class="hint">一位病人一個檔案（Google 文件或 .docx 最佳，也吃 .txt / .pdf）。內容可以是 admission note、progress note、醫囑、門診紀錄全部混在一起。<br>
+      文件中內嵌的截圖會連同位置一起送進去判讀；.txt 無法夾帶圖片。</div>
     <div class="drop" id="bdrop">
       <b>點此選擇，或拖曳多個病人檔案</b>
       一個檔案 = 一位病人 · .txt .md .docx .pdf
@@ -329,6 +331,9 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-
     </div>
     <div class="gen">
       <button class="wide primary" id="b_run"><b>批次產生</b><i>逐一送出，完成後可單檔下載或整包 .zip</i></button>
+    </div>
+    <div class="gen" style="margin-top:6px">
+      <button class="wide" id="b_copyall" disabled><b>一次複製全部產出</b><i>每位病人附標題分隔，可直接貼進 Gmail</i></button>
     </div>
     <div class="mini">
       <button id="b_zip" disabled>打包下載 .zip</button>
@@ -426,7 +431,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);outline-
 
 <div class="stage">
   <div class="notice">
-    產出一律是<b>草稿</b>：資料裡沒有的數值會留成 <code>[ ]</code>，請核對填寫後再簽署。頁面會把貼上的內容送到 Google Gemini API，請依醫院資安與個資規範使用。
+    產出一律是<b>未經審閱的草稿</b>，但內文<b>不會</b>標註 draft 字樣（避免漏改送出），所以<b>每一份都必須自己看過再貼進 HIS</b>。資料裡沒有的數值會留成 <code>[ ]</code>。頁面會把內容送到 Google Gemini API，請依醫院資安與個資規範使用。
   </div>
   <div id="out"></div>
   <div class="empty" id="placeholder">
@@ -632,6 +637,56 @@ const kindOf=f=>{
   if(t.startsWith("text/")||/\.(txt|md|json|log|rtf)$/.test(n)) return "text";
   return "unknown";
 };
+/* 把 docx 轉出的 HTML 拆成「文字 + 依文件順序排列的圖片」。
+   圖片在文字中留下 [螢幕截圖 n] 標記，之後送 AI 時再把圖片對應回去，位置資訊才不會遺失。 */
+const IMG_MAX_COUNT=12, IMG_MAX_BYTES=14*1024*1024;
+function htmlToTextAndImages(html){
+  const root=new DOMParser().parseFromString("<div id='r'>"+html+"</div>","text/html").querySelector("#r");
+  const images=[]; let bytes=0;
+  root.querySelectorAll("img").forEach(img=>{
+    const m=(img.getAttribute("src")||"").match(/^data:([^;]+);base64,(.+)$/);
+    let marker="";
+    if(m){
+      const sz=Math.round(m[2].length*0.75);
+      if(images.length<IMG_MAX_COUNT && bytes+sz<=IMG_MAX_BYTES){
+        bytes+=sz; images.push({mimeType:m[1],base64:m[2],size:sz});
+        marker=`\n[螢幕截圖 ${images.length}]\n`;
+      }else marker="\n[此處有一張圖片，因數量或容量上限未納入]\n";
+    }
+    img.parentNode.replaceChild(root.ownerDocument.createTextNode(marker),img);
+  });
+  const BLOCK=/^(P|DIV|LI|TR|H1|H2|H3|H4|H5|H6|TABLE|UL|OL|BLOCKQUOTE|PRE)$/;
+  let out="";
+  (function walk(node){
+    node.childNodes.forEach(n=>{
+      if(n.nodeType===3){ out+=n.nodeValue; return; }
+      if(n.nodeType!==1) return;
+      if(n.tagName==="BR"){ out+="\n"; return; }
+      if(n.tagName==="TD"||n.tagName==="TH"){ walk(n); out+="\t"; return; }  // 表格用 Tab 保住欄位對齊
+      walk(n);
+      if(BLOCK.test(n.tagName)) out+="\n";
+    });
+  })(root);
+  return {text:sanitize(out).replace(/\n{3,}/g,"\n\n").trim(), images};
+}
+// 把截圖包成 Gemini 的 inline_data，附上判讀規則
+function imageParts(imgs,where){
+  if(!imgs||!imgs.length) return [];
+  const out=[{text:`\n=== ${where||"文件"}中的螢幕截圖（${imgs.length} 張）===\n`+
+    `這些通常是護理紀錄的截圖：TPR/生命徵象表、I/O 表、引流管量、給藥紀錄。\n`+
+    `判讀規則：\n`+
+    `1. 逐張看清楚，把數值抄進病歷對應欄位（Vital signs、Intake/Output、Drain、用藥時間）。\n`+
+    `2. 與上方文字中的 [螢幕截圖 n] 標記一一對應，該標記出現的位置就是這張圖在文件中的位置。\n`+
+    `3. 只能抄你在圖上確實看得到的數字；看不清楚、被遮住或沒拍到的一律留 [ ]，絕對不可推估或內插。\n`+
+    `4. 表格要先確認欄位標頭與日期時間，再對應到正確的那一天；跨日的表格不可混用。\n`+
+    `5. 截圖中若有病人姓名或病歷號，一律不要寫進產出內容。\n`}];
+  imgs.forEach((im,i)=>{
+    out.push({text:`\n[螢幕截圖 ${i+1}]`});
+    out.push({inline_data:{mime_type:im.mimeType,data:im.base64}});
+  });
+  return out;
+}
+
 function readFile(file){
   return new Promise((res,rej)=>{
     const kind=kindOf(file);
@@ -641,8 +696,17 @@ function readFile(file){
     if(kind==="docx"){
       if(typeof mammoth==="undefined") return rej(new Error("Word 解析元件未載入，請重新整理"));
       const r=new FileReader();
-      r.onload=e=>mammoth.extractRawText({arrayBuffer:e.target.result})
-        .then(o=>{const t=(o.value||"").trim(); t?res({kind:"text",name:file.name,text:t}):rej(new Error("沒有可讀取的文字"));})
+      r.onload=e=>mammoth.convertToHtml({arrayBuffer:e.target.result},{
+          // 把內嵌圖片（護理紀錄截圖等）轉成 base64 保留下來，mammoth 的純文字模式會整個丟掉
+          convertImage: mammoth.images.imgElement(img=>
+            img.read("base64").then(data=>({src:`data:${img.contentType||"image/png"};base64,${data}`})))
+        })
+        .then(o=>{
+          const {text,images}=htmlToTextAndImages(o.value||"");
+          if(!text && !images.length) return rej(new Error("沒有可讀取的內容"));
+          res({kind:"text",name:file.name,text,images,
+               tag:images.length?`DOC+${images.length}圖`:"DOC"});
+        })
         .catch(err=>rej(new Error("Word 解析失敗："+err.message)));
       r.onerror=()=>rej(new Error("讀取失敗"));
       r.readAsArrayBuffer(file); return;
@@ -723,6 +787,7 @@ function fileParts(){
     const n=i+1;
     if(f.kind==="text"){
       parts.push({text:`\n[附件 ${n}：${f.name}${f.tag?"（"+f.tag+"）":""}]\n${f.text}\n[附件 ${n} 結束]`});
+      parts.push(...imageParts(f.images,`附件 ${n}`));
     }else{
       parts.push({text:`\n[附件 ${n}：${f.name}（${f.kind==="pdf"?"PDF":"影像"}）]`});
       parts.push({inline_data:{mime_type:f.mimeType,data:f.base64}});
@@ -780,7 +845,7 @@ function sectionBlocks(secs){
     if(v&&v.trim()) t+=`\n=== ${d.label} ===\n${v.trim()}\n`;
   }
   if(secs.today===undefined||!String(secs.today).trim())
-    t+="\n（今日主訴為空白：S 段請依當日醫囑、處置與病程合理草擬，並在 S 段標註 (draft)）\n";
+    t+="\n（今日主訴為空白：S 段請依當日醫囑、處置與病程合理草擬；不得加註 (draft) 或任何草稿字樣）\n";
   return t;
 }
 
@@ -891,15 +956,19 @@ $("#g_load").addEventListener("click",async()=>{
             encodeURIComponent("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         if(!/\.\w+$/.test(fname)) fname+=".xlsx";
       }else if(f.mimeType==="application/vnd.google-apps.document"){
-        url=`https://www.googleapis.com/drive/v3/files/${f.id}/export?mimeType=text/plain`;
-        if(!/\.\w+$/.test(fname)) fname+=".txt";
+        // 匯出 docx 而非 text/plain：純文字會把文件裡的截圖整個丟掉
+        url=`https://www.googleapis.com/drive/v3/files/${f.id}/export?mimeType=`+
+            encodeURIComponent("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+        fname=fname.replace(/\.\w+$/,"")+".docx";
       }else{
         url=`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media`;
       }
       const blob=await (await gFetch(url)).blob();
       const file=new File([blob],fname,{type:blob.type||"text/plain"});
       const parsed=await readFile(file);
-      BATCH.push({name:fname.replace(/\.[^.]+$/,""),file:parsed,status:"待產生",result:""});
+      const ni=(parsed.images||[]).length;
+      BATCH.push({name:fname.replace(/\.[^.]+$/,""),file:parsed,
+        status:"待產生"+(ni?`・${ni} 張截圖`:""),result:""});
     }catch(e){
       BATCH.push({name:f.name,file:null,status:"讀取失敗："+e.message,result:""});
     }
@@ -960,7 +1029,9 @@ async function addBatch(list){
   for(const file of list){
     try{
       const f=await readFile(file);
-      BATCH.push({name:file.name.replace(/\.[^.]+$/,""),file:f,status:"待產生",result:""});
+      const ni=(f.images||[]).length;
+      BATCH.push({name:file.name.replace(/\.[^.]+$/,""),file:f,
+        status:"待產生"+(ni?`・${ni} 張截圖`:""),result:""});
     }catch(err){
       BATCH.push({name:file.name,file:null,status:"讀取失敗："+err.message,result:""});
     }
@@ -990,7 +1061,46 @@ function syncZipBtn(){
   const has=BATCH.some(b=>b.result);
   $("#b_zip").disabled=!has;
   $("#g_send").disabled=!has;
+  $("#b_copyall").disabled=!has;
 }
+const DOC_LABEL={admission:"Admission note",soap:"Progress note",weekly:"Weekly summary",
+  discharge:"Discharge summary",oncall:"Off-service / Transfer note",handover:"中文交班內容"};
+// 從產出內容裡把涵蓋的日期找出來，貼到 Gmail 後才看得出是哪一天的 note
+function dateSpan(txt){
+  const ds=[...new Set((String(txt).match(/\b20\d{2}\/\d{1,2}\/\d{1,2}\b/g)||[]))].sort();
+  if(!ds.length) return "";
+  return ds.length===1?ds[0]:`${ds[0]} – ${ds[ds.length-1]}`;
+}
+const RULE="=".repeat(60);
+function batchBundle(){
+  const done=BATCH.filter(b=>b.result);
+  const label=DOC_LABEL[$("#b_doc").value]||$("#b_doc").value;
+  let s=`${label}　共 ${done.length} 位病人　產生於 ${fmt(todayISO)}\n${RULE}\n`;
+  done.forEach((b,i)=>{ const d=dateSpan(b.result); s+=`${i+1}. ${b.name}${d?"　"+d:""}\n`; });
+  done.forEach((b,i)=>{
+    const d=dateSpan(b.result);
+    s+=`\n\n${RULE}\n【${i+1}/${done.length}】${b.name}\n${label}${d?"　"+d:""}\n${RULE}\n\n${b.result}\n`;
+  });
+  s+=`\n\n${RULE}\n（以上 ${done.length} 份，結束）\n`;
+  return s;
+}
+$("#b_copyall").addEventListener("click",async()=>{
+  const done=BATCH.filter(b=>b.result);
+  if(!done.length) return;
+  const t=crlf(batchBundle());
+  const btn=$("#b_copyall"), lab=btn.querySelector("b");
+  try{ await navigator.clipboard.writeText(t); }
+  catch(e){
+    const ta=document.createElement("textarea");
+    ta.value=t; ta.style.position="fixed"; ta.style.opacity="0";
+    document.body.appendChild(ta); ta.select();
+    try{ document.execCommand("copy"); }catch(_){ bstat.textContent="複製失敗，請改用「打包下載 .zip」"; ta.remove(); return; }
+    ta.remove();
+  }
+  lab.textContent=`已複製 ${done.length} 份（${Math.round(t.length/1000)}k 字元）`;
+  bstat.textContent="已複製到剪貼簿，可直接貼進 Gmail 內文寄給自己。";
+  setTimeout(()=>lab.textContent="一次複製全部產出",2500);
+});
 const DOC_SUFFIX={admission:"admission",soap:"progress",weekly:"weekly",
   discharge:"discharge",oncall:"transfer",handover:"交班"};
 function outName(b){
@@ -1051,6 +1161,7 @@ async function runBatch(){
         const secs=sectionize(b.file);
         const blocks=sectionBlocks(secs);
         parts.push({text:blocks.trim()?blocks:b.file.text});
+        parts.push(...imageParts(b.file.images,"這位病人的文件"));
       }else{
         parts.push({text:`[附件：${b.file.name}]`});
         parts.push({inline_data:{mime_type:b.file.mimeType,data:b.file.base64}});
@@ -1170,10 +1281,23 @@ const BASE=`你是台灣醫學中心婦產部婦癌科的資深主治醫師，�
        錯誤範例（禁止）：把上面各點寫成 "S: Denied fever or chills; mild wound pain...; good appetite..." 這樣一整行。
    兩種情況的共通點：不要為了版面美觀而在句子中間斷行，也不要限制每行字元數。
 8. 直接輸出病歷內容，不要開場白、說明或結語。
+8-1. 成品必須是可以直接簽署的正式病歷，絕對不可出現下列任何字樣（這些若漏改就送出會造成問題）：
+    (draft)、(草稿)、(AI generated)、(to be confirmed)、(pending review)、「以下為草稿」、
+    「請醫師確認」等任何提示這是草稿或 AI 產生的註記。
+8-2. 絕對不可出現人名佔位符：禁止 [name]、[physician name]、Attending Dr. [name]、Dr. ___、
+    [主治醫師]、[住院醫師] 等寫法。需要提到醫師時改用被動語態或不具名寫法
+    （was explained to the patient and family、was arranged、was consulted）。
+    其他科別會診寫科別名稱即可（Oncology was consulted），不寫個人姓名。
+    資料中若明確出現醫師姓名，可照實使用；沒有就改寫句子，不要留空格讓人填。
+    注意：臨床數值的方括號（[BT/PR/RR/BP]、[Hb]、[amount]）是刻意保留給醫師填寫的，照規則 2 保留。
 9. 每一段資料的標題會註明其性質。若標明為過去住院紀錄，只能用來銜接病史、既往治療與 baseline，其中的事件不得寫成本次住院發生；
    若標明為本次住院的 admission note，則屬於本次住院，可直接沿用其病史、PE 與 impression 並據以續寫。
    性質未指定或為混合文件時，以「本次入院日」為分界：入院日當天及之後的事件屬本次住院，之前的屬既往病史。
    同一份文件內若兩者兼有，須分開處理，不可混為一談。
+10-1. 資料中可能附有螢幕截圖（護理紀錄的生命徵象表、I/O 表、引流量、給藥紀錄）。
+    這些截圖與文字資料同等重要，必須判讀並把數值寫進病歷對應欄位，不可略過、不可只寫「見護理紀錄」。
+    文字中的 [螢幕截圖 n] 標記代表該圖在文件中的位置，請據此判斷它屬於哪一天、哪一個段落。
+    只抄圖上確實看得到的數字；看不清楚或沒拍到的留 [ ]，絕對不可推估、內插或由趨勢反推。
 10. 標示為「原始文件」的區塊（化療醫囑、手術紀錄、檢查報告、培養報告等）是逐字紀錄，具最高優先權：
     術式全名、approach、findings、EBL、regimen、藥名與劑量、日期、病理結論一律以其為準，
     與其他敘述衝突時以原始文件為準。可整理句型與縮寫，但不得改動任何實質內容或數值。
@@ -1376,7 +1500,8 @@ S: 條列式，每點一行，開頭用 "- "。寫病人主觀陳述（疼痛部
    睡眠、發燒畏寒、傷口不適、活動情形），一點只講一件事，通常 3 到 6 點。不要寫成連續散文。
    若資料中有「今日主訴」，一律以其為第一順位，照實轉成英文病歷用語，不得增刪內容；
    其餘未提及的項目可依當日病程補上否認句（Denied fever or chills 等）。
-   若「今日主訴」為空白，則依當日醫囑、處置與病程合理草擬，並在段落標題寫 "S: (draft)"，
+   若「今日主訴」為空白，則依當日醫囑、處置與病程合理草擬，段落標題照常寫 "S:"，
+   不得加註 (draft)、(草稿) 或任何提示這是推測內容的字樣；
    內容只能是由當日 order 與病程推得的合理陳述，不得憑空生出未記載的症狀或數值。
 O: 條列式，每點一行，開頭用 "- "，依下列順序：
    - Vital signs: BT [ ] / PR [ ] / RR [ ] / BP [ ] mmHg, SpO2 [ ]%
@@ -1425,11 +1550,16 @@ Attending's Round Comment 與 Communication with Patient and Family 的規則：
   當日調整止痛或抗生素 → 說明調整理由與觀察重點；
   當日 pathology 尚未回報 → 說明報告時程與其對後續治療的影響；
   預計近日出院 → 交代出院時程、傷口照護與回診安排。
-- Attending's Round Comment 以指示句書寫，例如 Attending Dr. [name] rounded today and advised ...；
-  多項用 1. 2. 3. 條列。與 P 段重複時，P 段保留醫囑層面，此段保留交代方向與理由。
+- Attending's Round Comment 直接用 1. 2. 3. 條列交代事項本身，不要寫任何開場白，
+  不得出現醫師姓名、職稱或姓名佔位符（禁止 Attending Dr. [name]、Dr. [ ]、主治醫師某某 等寫法），
+  也不要寫 "rounded today and advised"。每條以祈使句或名詞片語起頭，例如
+  1. Review all pre-operative survey results and confirm fitness for surgery.
+  2. Confirm patient understanding of the planned procedure and expected post-operative course.
+  與 P 段重複時，P 段保留醫囑層面，此段保留交代方向與理由。
 - Communication with Patient and Family 寫成查房時與病人（及在場家屬）談了什麼，
-  依當日 order 與病程推敲，例如 The current condition, today's [order/procedure] and its purpose were
-  explained to the patient ...；結尾用 Questions were answered and concerns were addressed. 收束。
+  一律用被動語態，不出現任何醫師姓名或姓名佔位符，例如
+  The current condition, the purpose of today's [procedure] and the expected course were explained
+  to the patient and family.；結尾用 Questions were answered and concerns were addressed. 收束。
 
 【兩種情況都適用的紅線】
 - 草擬內容只能是「由當日 order 與病程合理推得的說明與衛教」，不得憑空生出未記載的事實：
@@ -1437,8 +1567,9 @@ Attending's Round Comment 與 Communication with Patient and Family 的規則：
   不得記載知情同意、手術同意書、DNR／DNAR、安寧或拒絕治療的討論與決定；
   不得寫出病人或家屬的具體決定、情緒反應或同意與否。
   以上這些只有在使用者提供內容中明確寫到時才可書寫。
-- 談話對象若不確定，寫 the patient [and family]；醫師姓名一律留 [name]。
-- 每段開頭加註 (draft) 以提醒需經醫師確認，例如 Communication with Patient and Family (draft):
+- 談話對象若不確定，一律寫 the patient and family，不要用方括號包起來。
+- 段落標題就是 "Attending's Round Comment:" 與 "Communication with Patient and Family:"，
+  後面不得加 (draft)、(草稿)、(to be confirmed) 或任何註記。
 
 ${PE_DEFAULT}
 
@@ -1765,6 +1896,13 @@ function finish(el,text){
   const del=document.createElement("button"); del.textContent="移除";
   del.onclick=()=>{el.remove(); if(!out.children.length) ph.style.display="";};
   tools.append(copy,join,save,del);
+  // 內文已不帶 draft 字樣，提醒改放在卡片標題列（不會被複製走）
+  const warn=document.createElement("span");
+  warn.textContent="未審閱";
+  warn.title="內文不含 draft 字樣，請自行核對後再貼入 HIS";
+  warn.style.cssText="font-size:11px;color:var(--flag);background:var(--flag-soft);"+
+    "border:1px solid #E2D3AE;border-radius:2px;padding:1px 6px;margin-left:2px";
+  el.querySelector(".meta").after(warn);
 }
 function fail(el,msg){
   el.classList.remove("working");el.classList.add("err");
@@ -1777,7 +1915,7 @@ function pnExtras(){
   let t="";
   const cc=$("#pn_cc").value.trim();
   if(cc) t+=`\n--- 今日主訴（病人當天的不適，S 段的第一順位來源，請轉為英文病歷用語）---\n${cc}\n--- 結束 ---\n`;
-  else t+="\n（未提供今日主訴：S 段請依當日醫囑、處置與病程合理草擬，並在 S 段標註 (draft)）\n";
+  else t+="\n（未提供今日主訴：S 段請依當日醫囑、處置與病程合理草擬；不得加註 (draft) 或任何草稿字樣）\n";
   const a=$("#pn_attending").value.trim(), c=$("#pn_comm").value.trim();
   if(a) t+=`\n--- 主治醫師回診意見（原話，請轉為英文病歷用語後放入 Attending's Round Comment 段）---\n${a}\n--- 結束 ---\n`;
   if(c) t+=`\n--- 醫病溝通內容（原話，請轉為英文病歷用語後放入 Communication with Patient and Family 段）---\n${c}\n--- 結束 ---\n`;
